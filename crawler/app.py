@@ -253,6 +253,7 @@ def crawl(
             content=page.content,
             canonical_url=page.canonical_url,
             language=language,
+            published_at=page.published_at,
         )
 
         source_domain = get_hostname(

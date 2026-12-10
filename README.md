@@ -1,0 +1,99 @@
+# Ainulon
+
+**Busca inteligente. Privacidade por princípio.** Buscador próprio, com crawler, índice, ranking, respostas com IA e nenhum rastreamento.
+
+- `crawler/`: rastreador em Python que respeita `robots.txt`, detecta idioma e data de publicação
+- `api/`: API em FastAPI sobre PostgreSQL (busca, sugestões, respostas com IA)
+- `web/`: interface em Next.js (ainulon.com)
+- `infra/`: esquema do banco e sementes de URLs
+
+## Subir
+
+```bash
+# crie um .env com POSTGRES_DB, POSTGRES_USER e POSTGRES_PASSWORD
+docker compose up -d --build
+```
+
+Para atualizar um servidor que já está no ar:
+
+```bash
+git pull
+docker compose up -d --build api crawler
+```
+
+A API aplica sozinha as mudanças no banco ao iniciar (`api/schema.py`), sem apagar nada.
+
+### Respostas com IA (opcional, local)
+
+```bash
+docker compose --profile ai up -d
+docker exec ainulon-ollama ollama pull qwen2.5:7b-instruct
+```
+
+No `.env`:
+
+```
+AI_BASE_URL=http://ollama:11434/v1
+AI_MODEL=qwen2.5:7b-instruct
+```
+
+Depois: `docker compose up -d api`. Qualquer servidor compatível com a API de chat da OpenAI funciona, mas só um modelo local mantém as perguntas dentro da sua infraestrutura.
+
+## Busca
+
+`GET /search` ou `POST /search` (JSON, recomendado: a consulta não aparece em URLs).
+
+| Parâmetro | Exemplo | O que faz |
+| --- | --- | --- |
+| `q` | `bolo de cenoura` | termos e operadores (obrigatório) |
+| `page`, `limit` | `2`, `10` | paginação (até 50 por página) |
+| `lang` | `pt,en` | idiomas |
+| `site` | `gov.br,wikipedia.org` | só estes domínios (inclui subdomínios) |
+| `exclude_site` | `pinterest.com` | remove domínios |
+| `tld` | `br` | domínios de topo |
+| `after`, `before` | `2025-01`, `2025-12-31` | período pela data de publicação (ou indexação) |
+| `time` | `d`, `w`, `m`, `y` | últimas 24 h, semana, mês, ano |
+| `sort` | `relevance`, `date` | ordenação |
+| `per_domain` | `2` | máximo de resultados por domínio (`0` = livre) |
+| `safe` | `true` | filtra conteúdo adulto |
+
+### Operadores dentro de `q`
+
+| Operador | Exemplo |
+| --- | --- |
+| frase exata | `"bolo de cenoura"` |
+| excluir | `-chocolate`, `-"sem glúten"` |
+| ou | `python OR java` |
+| site / excluir site | `site:gov.br`, `-site:pinterest.com` |
+| título | `intitle:receita` (`titulo:`) |
+| endereço | `inurl:blog` (`url:`) |
+| idioma | `lang:pt` (`idioma:`) |
+| domínio de topo | `tld:br` |
+| datas | `after:2025-01` (`depois:`), `before:2025` (`antes:`) |
+
+Acentos são ignorados: `condominio` encontra `condomínio`.
+
+### Ranking
+
+Relevância textual (título > descrição > conteúdo) + termos no título + busca navegacional (`python` → python.org) + autoridade por links recebidos de outros domínios + atualidade + páginas iniciais, com limite de resultados por domínio para variar as fontes.
+
+### Outros endpoints
+
+- `GET /suggest?q=` sugestões a partir dos títulos do índice
+- `POST /answer` resposta da IA com citações `[n]` para as fontes (aceita os mesmos filtros)
+- `GET /capabilities` recursos ativos no servidor
+- `POST /index` sugere uma URL para o crawler
+
+## Privacidade
+
+- Nenhuma consulta ou IP é gravado; o uvicorn roda com `--no-access-log`
+- Nenhum cookie; cabeçalhos `no-store` e `no-referrer`
+- Limite de requisições com hash do IP e chave aleatória só na memória, trocada a cada hora
+- Links de resultado sem referer: o site não recebe sua busca
+- Buscas compartilháveis ficam depois do `#`, que o navegador não envia ao servidor
+
+## Testes
+
+```bash
+cd api && python -m unittest discover -s tests -v
+```

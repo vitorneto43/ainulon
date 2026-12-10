@@ -10,4 +10,5 @@ RUN pip install \
 
 COPY . .
 
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+# --no-access-log: nenhuma consulta ou IP vai para os logs.
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

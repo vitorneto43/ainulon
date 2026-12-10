@@ -11,6 +11,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
       - ./infra/database/migrations/002_crawl_control.sql:/docker-entrypoint-initdb.d/002-crawl-control.sql:ro
+      - ./infra/database/migrations/003_search_quality.sql:/docker-entrypoint-initdb.d/003-search-quality.sql:ro
     networks:
       - ainulon-network
     healthcheck:
@@ -61,6 +62,16 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Respostas com IA (vazio = desligado). Com o perfil "ai":
+      # AI_BASE_URL=http://ollama:11434/v1 e AI_MODEL=qwen2.5:7b-instruct
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_TIMEOUT: ${AI_TIMEOUT:-90}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      AUTHORITY_REFRESH_MINUTES: ${AUTHORITY_REFRESH_MINUTES:-60}
+      RATE_LIMIT_SEARCH_PER_MIN: ${RATE_LIMIT_SEARCH_PER_MIN:-120}
+      RATE_LIMIT_ANSWER_PER_MIN: ${RATE_LIMIT_ANSWER_PER_MIN:-20}
     ports:
       - "127.0.0.1:8000:8000"
     networks:
@@ -69,9 +80,23 @@ services:
       postgres:
         condition: service_healthy
 
+  # Modelo de IA local: as perguntas não saem do seu servidor.
+  # Suba com: docker compose --profile ai up -d
+  # Depois baixe um modelo: docker exec ainulon-ollama ollama pull qwen2.5:7b-instruct
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ainulon-ollama
+    restart: unless-stopped
+    profiles: ["ai"]
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - ainulon-network
+
 volumes:
   postgres_data:
   redis_data:
+  ollama_data:
 
 networks:
   ainulon-network:

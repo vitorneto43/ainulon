@@ -22,6 +22,28 @@ def connect():
     )
 
 
+_published_at_column: bool | None = None
+
+
+def has_published_at_column(cur) -> bool:
+    """A coluna é criada pela API ao iniciar; o crawler se adapta."""
+    global _published_at_column
+
+    if _published_at_column is None:
+        cur.execute(
+            """
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'pages' AND column_name = 'published_at';
+            """
+        )
+        found = cur.fetchone() is not None
+        if not found:
+            return False
+        _published_at_column = True
+
+    return _published_at_column
+
+
 def get_hostname(url: str) -> str:
     parsed = urlparse(url)
     return parsed.hostname.lower() if parsed.hostname else ""
@@ -266,6 +288,7 @@ def save_page(
     content: str,
     canonical_url: str | None,
     language: str,
+    published_at=None,
 ) -> None:
     content_hash = hashlib.sha256(
         content.encode("utf-8")
@@ -355,6 +378,16 @@ def save_page(
                     content,
                 ),
             )
+
+            if has_published_at_column(cur):
+                cur.execute(
+                    """
+                    UPDATE pages
+                    SET published_at = %s
+                    WHERE url_id = %s;
+                    """,
+                    (published_at, url_id),
+                )
 
             cur.execute(
                 """
