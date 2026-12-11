@@ -21,6 +21,8 @@ git pull
 docker compose up -d --build api crawler
 ```
 
+Para pausar o crawler: `docker compose stop crawler`.
+
 A API aplica sozinha as mudanças no banco ao iniciar (`api/schema.py`), sem apagar nada.
 
 ### Respostas com IA (opcional, local)
@@ -38,6 +40,19 @@ AI_MODEL=qwen2.5:7b-instruct
 ```
 
 Depois: `docker compose up -d api`. Qualquer servidor compatível com a API de chat da OpenAI funciona, mas só um modelo local mantém as perguntas dentro da sua infraestrutura.
+
+## Ainulon para Sites (índice exclusivo)
+
+Só sites com dono verificado são rastreados e indexados.
+
+1. `POST /sites` com `{"domain": "seusite.com.br", "sitemap_url": "opcional"}` devolve um código.
+2. O dono coloca `<meta name="ainulon-site-verification" content="CÓDIGO">` na página inicial, ou o arquivo `https://seusite.com.br/ainulon-verification.txt` com o código.
+3. `POST /sites/verify` com `{"domain": "seusite.com.br"}` confere e libera o site.
+4. O crawler lê o sitemap (informado, do robots.txt ou `/sitemap.xml`), indexa até 5000 páginas por site e revisita a cada 7 dias.
+
+`GET /sites/{dominio}` mostra o status. `POST /index` só aceita URLs de sites verificados. Interface: ainulon.com/sites.
+
+Variáveis: `CRAWL_VERIFIED_ONLY=1` (crawler só em verificados), `SEARCH_VERIFIED_ONLY=0` (1 = a busca mostra só verificados), `CRAWLER_MEM_LIMIT=768m`.
 
 ## Busca
 

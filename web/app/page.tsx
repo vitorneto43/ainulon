@@ -26,6 +26,7 @@ type SearchResult = {
   language?: string | null;
   published_at?: string | null;
   updated_at?: string | null;
+  verified?: boolean;
 };
 
 type SearchResponse = {
@@ -785,6 +786,26 @@ export default function Home() {
                       <article key={result.url}>
                         <p className="mb-1 flex min-w-0 items-center gap-2 text-sm text-zinc-500">
                           <span className="truncate">{domainOf(result)}</span>
+                          {result.verified && (
+                            <span
+                              title="Site com dono verificado"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-800"
+                            >
+                              <svg
+                                aria-hidden="true"
+                                viewBox="0 0 24 24"
+                                className="h-3 w-3"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="3"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <path d="M5 12l5 5L19 7" />
+                              </svg>
+                              Verificado
+                            </span>
+                          )}
                           {date && (
                             <span className="shrink-0 text-zinc-400">
                               · {date}
@@ -854,6 +875,10 @@ export default function Home() {
             Sem cookies · Sem histórico · Sem rastreamento ·{" "}
             <a href="/privacidade" className="text-blue-700 hover:underline">
               Privacidade
+            </a>{" "}
+            ·{" "}
+            <a href="/sites" className="text-blue-700 hover:underline">
+              Cadastre seu site
             </a>
           </p>
         </footer>

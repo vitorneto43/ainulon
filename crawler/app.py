@@ -6,7 +6,11 @@ import requests
 from langdetect import LangDetectException, detect
 
 from db import (
+    VERIFIED_ONLY,
     enqueue_links,
+    enqueue_site_urls,
+    next_site_for_sitemap,
+    schedule_revisits,
     find_other_url_id,
     get_hostname,
     get_next_pending_url,
@@ -18,10 +22,12 @@ from db import (
 )
 from parser import parse_html
 from robots import USER_AGENT, can_crawl
+from sitemaps import collect_urls
 
 
 TIMEOUT = 15
 MAX_CONTENT_LENGTH = 5_000_000
+MAINTENANCE_SECONDS = 60
 
 IGNORED_QUERY_PARAMS = {
     "search",
@@ -148,6 +154,8 @@ def crawl(
 
             return
 
+        # stream=True: baixa aos poucos e para no limite, em vez de
+        # carregar um arquivo gigante inteiro na memória.
         response = requests.get(
             url,
             headers={
@@ -159,24 +167,40 @@ def crawl(
             },
             timeout=TIMEOUT,
             allow_redirects=True,
+            stream=True,
         )
 
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
 
-        content_type = response.headers.get(
-            "Content-Type",
-            "",
-        )
-
-        if "text/html" not in content_type.lower():
-            raise ValueError(
-                f"Conteúdo não HTML: {content_type}"
+            content_type = response.headers.get(
+                "Content-Type",
+                "",
             )
 
-        if len(response.content) > MAX_CONTENT_LENGTH:
-            raise ValueError(
-                "Página excede o limite de tamanho."
-            )
+            if "text/html" not in content_type.lower():
+                raise ValueError(
+                    f"Conteúdo não HTML: {content_type}"
+                )
+
+            declared = response.headers.get("Content-Length")
+            if declared and declared.isdigit() and int(declared) > MAX_CONTENT_LENGTH:
+                raise ValueError(
+                    "Página excede o limite de tamanho."
+                )
+
+            chunks = []
+            size = 0
+            for chunk in response.iter_content(64 * 1024):
+                size += len(chunk)
+                if size > MAX_CONTENT_LENGTH:
+                    raise ValueError(
+                        "Página excede o limite de tamanho."
+                    )
+                chunks.append(chunk)
+            body = b"".join(chunks)
+        finally:
+            response.close()
 
         final_url = normalize_url(
             response.url
@@ -217,7 +241,7 @@ def crawl(
             return
 
         page = parse_html(
-            response.content,
+            body,
             final_url,
         )
 
@@ -288,10 +312,34 @@ def crawl(
         )
 
 
+def maintenance() -> None:
+    """Lê sitemaps de sites verificados e agenda revisitas."""
+    try:
+        site = next_site_for_sitemap()
+        if site is not None:
+            domain, sitemap_url = site
+            urls = collect_urls(domain, sitemap_url)
+            added = enqueue_site_urls(domain, urls)
+            print(f"🗺️ Sitemap de {domain}: {len(urls)} URLs, {added} novas na fila.")
+
+        revisits = schedule_revisits()
+        if revisits:
+            print(f"🔁 {revisits} páginas de sites verificados voltaram para a fila.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ Manutenção falhou: {exc}")
+
+
 def main() -> None:
-    print("🤖 Ainulon crawler iniciado.")
+    mode = "só sites verificados" if VERIFIED_ONLY else "aberto"
+    print(f"🤖 Ainulon crawler iniciado ({mode}).")
+
+    last_maintenance = 0.0
 
     while True:
+        if time.monotonic() - last_maintenance >= MAINTENANCE_SECONDS:
+            maintenance()
+            last_maintenance = time.monotonic()
+
         item = get_next_pending_url()
 
         if item is None:

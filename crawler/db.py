@@ -6,10 +6,23 @@ from url_utils import normalize_url
 import psycopg
 
 
-MAX_DEPTH = 2
-MAX_PAGES_PER_DOMAIN = 100
-MAX_PENDING_GLOBAL = 20_000
+# Só sites com dono verificado (tabela "sites", criada pela API) são rastreados.
+VERIFIED_ONLY = os.getenv("CRAWL_VERIFIED_ONLY", "1") == "1"
+
+MAX_DEPTH = int(os.getenv("CRAWL_MAX_DEPTH", "6" if VERIFIED_ONLY else "2"))
+MAX_PAGES_PER_DOMAIN = int(os.getenv("CRAWL_MAX_PAGES_PER_SITE", "5000" if VERIFIED_ONLY else "100"))
+MAX_PENDING_GLOBAL = int(os.getenv("CRAWL_MAX_PENDING", "20000"))
 MAX_NEW_DOMAINS_PER_PAGE = 5
+REVISIT_DAYS = int(os.getenv("CRAWL_REVISIT_DAYS", "7"))
+
+# Domínio da URL coberto por um site verificado (o domínio ou um subdomínio).
+VERIFIED_SQL = """
+    EXISTS (
+        SELECT 1 FROM sites s
+        WHERE s.status = 'verified'
+          AND ({col} = s.domain OR {col} LIKE '%%.' || s.domain)
+    )
+"""
 
 
 def connect():
@@ -44,6 +57,30 @@ def has_published_at_column(cur) -> bool:
     return _published_at_column
 
 
+_sites_table: bool | None = None
+
+
+def sites_table_exists(cur) -> bool:
+    global _sites_table
+
+    if not _sites_table:
+        cur.execute("SELECT to_regclass('sites') IS NOT NULL;")
+        _sites_table = bool(cur.fetchone()[0])
+
+    return bool(_sites_table)
+
+
+def verified_domains(cur) -> list[str]:
+    if not sites_table_exists(cur):
+        return []
+    cur.execute("SELECT domain FROM sites WHERE status = 'verified';")
+    return [row[0] for row in cur.fetchall()]
+
+
+def is_covered(host: str, domains: list[str]) -> bool:
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
 def get_hostname(url: str) -> str:
     parsed = urlparse(url)
     return parsed.hostname.lower() if parsed.hostname else ""
@@ -52,8 +89,15 @@ def get_hostname(url: str) -> str:
 def get_next_pending_url() -> tuple[int, str, int] | None:
     with connect() as conn:
         with conn.cursor() as cur:
+            if VERIFIED_ONLY:
+                if not sites_table_exists(cur):
+                    return None
+                site_filter = "AND " + VERIFIED_SQL.format(col="u.domain")
+            else:
+                site_filter = ""
+
             cur.execute(
-                """
+                f"""
                 WITH candidate AS (
                     SELECT u.id
                     FROM urls u
@@ -66,6 +110,7 @@ def get_next_pending_url() -> tuple[int, str, int] | None:
                             d.next_allowed_at IS NULL
                             OR d.next_allowed_at <= NOW()
                         )
+                        {site_filter}
                     ORDER BY
                         u.priority ASC,
                         u.depth ASC,
@@ -101,41 +146,17 @@ def enqueue_links(
     source_domain: str,
     links: list[tuple[str, str]],
 ) -> None:
-    next_depth = source_depth + 1
+    """Guarda os links (para a autoridade) e põe na fila só o que pode ser
+    rastreado: no modo verificado, apenas páginas de sites verificados."""
 
-    if next_depth > MAX_DEPTH:
-        return
+    next_depth = source_depth + 1
 
     with connect() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT COUNT(*)
-                FROM urls
-                WHERE status = 'pending';
-                """
-            )
-
+            cur.execute("SELECT COUNT(*) FROM urls WHERE status = 'pending';")
             pending_count = cur.fetchone()[0]
 
-            if pending_count >= MAX_PENDING_GLOBAL:
-                return
-
-            cur.execute(
-                """
-                SELECT DISTINCT domain
-                FROM urls
-                WHERE domain IS NOT NULL;
-                """
-            )
-
-            known_domains = {
-                row[0]
-                for row in cur.fetchall()
-                if row[0]
-            }
-
-            domain_counts: dict[str, int] = {}
+            allowed = verified_domains(cur) if VERIFIED_ONLY else []
 
             cur.execute(
                 """
@@ -145,91 +166,77 @@ def enqueue_links(
                 GROUP BY domain;
                 """
             )
-
-            for domain, count in cur.fetchall():
-                domain_counts[domain] = count
+            domain_counts: dict[str, int] = {
+                domain: count for domain, count in cur.fetchall()
+            }
+            known_domains = set(domain_counts)
 
             new_domains_added = 0
+            seen: set[str] = set()
 
             for target_url, anchor_text in links:
-                if pending_count >= MAX_PENDING_GLOBAL:
-                    break
-
                 try:
                     target_url = normalize_url(target_url)
                 except ValueError:
                     continue
 
-                target_domain = get_hostname(target_url)
+                if target_url in seen:
+                    continue
+                seen.add(target_url)
 
+                target_domain = get_hostname(target_url)
                 if not target_domain:
                     continue
 
-                current_count = domain_counts.get(
-                    target_domain,
-                    0,
+                # O link sempre é guardado: ele alimenta a autoridade.
+                cur.execute(
+                    """
+                    INSERT INTO links (source_url_id, target_url, anchor_text)
+                    VALUES (%s, %s, %s);
+                    """,
+                    (source_url_id, target_url, (anchor_text or "")[:500]),
                 )
 
-                if current_count >= MAX_PAGES_PER_DOMAIN:
+                if next_depth > MAX_DEPTH or pending_count >= MAX_PENDING_GLOBAL:
                     continue
 
-                is_same_domain = (
-                    target_domain == source_domain
-                )
+                is_same_domain = target_domain == source_domain
 
-                is_new_domain = (
-                    target_domain not in known_domains
-                )
+                if VERIFIED_ONLY:
+                    if not is_covered(target_domain, allowed):
+                        continue
+                else:
+                    is_new_domain = target_domain not in known_domains
+                    if (
+                        is_new_domain
+                        and not is_same_domain
+                        and new_domains_added >= MAX_NEW_DOMAINS_PER_PAGE
+                    ):
+                        continue
 
-                if (
-                    is_new_domain
-                    and not is_same_domain
-                    and new_domains_added
-                    >= MAX_NEW_DOMAINS_PER_PAGE
-                ):
+                current_count = domain_counts.get(target_domain, 0)
+                if current_count >= MAX_PAGES_PER_DOMAIN:
                     continue
 
                 priority = 50 if is_same_domain else 300
 
                 cur.execute(
                     """
-                    INSERT INTO domains (
-                        hostname,
-                        crawl_delay_seconds,
-                        max_pages
-                    )
+                    INSERT INTO domains (hostname, crawl_delay_seconds, max_pages)
                     VALUES (%s, 3.0, %s)
-                    ON CONFLICT (hostname)
-                    DO NOTHING;
+                    ON CONFLICT (hostname) DO NOTHING;
                     """,
-                    (
-                        target_domain,
-                        MAX_PAGES_PER_DOMAIN,
-                    ),
+                    (target_domain, MAX_PAGES_PER_DOMAIN),
                 )
 
                 cur.execute(
                     """
                     INSERT INTO urls (
-                        url,
-                        normalized_url,
-                        status,
-                        domain,
-                        depth,
-                        priority,
-                        discovered_from_url_id
+                        url, normalized_url, status, domain,
+                        depth, priority, discovered_from_url_id
                     )
-                    VALUES (
-                        %s,
-                        %s,
-                        'pending',
-                        %s,
-                        %s,
-                        %s,
-                        %s
-                    )
-                    ON CONFLICT (normalized_url)
-                    DO NOTHING
+                    VALUES (%s, %s, 'pending', %s, %s, %s, %s)
+                    ON CONFLICT (normalized_url) DO NOTHING
                     RETURNING id;
                     """,
                     (
@@ -242,39 +249,108 @@ def enqueue_links(
                     ),
                 )
 
-                row = cur.fetchone()
-
-                if row:
+                if cur.fetchone():
                     pending_count += 1
-                    domain_counts[target_domain] = (
-                        current_count + 1
-                    )
-
-                    if is_new_domain:
-                        known_domains.add(
-                            target_domain
-                        )
-
+                    domain_counts[target_domain] = current_count + 1
+                    if target_domain not in known_domains:
+                        known_domains.add(target_domain)
                         if not is_same_domain:
                             new_domains_added += 1
 
+        conn.commit()
+
+
+def next_site_for_sitemap() -> tuple[str, str | None] | None:
+    """Um site verificado cujo sitemap ainda não foi lido (ou foi há mais de 1 dia)."""
+    with connect() as conn:
+        with conn.cursor() as cur:
+            if not sites_table_exists(cur):
+                return None
+            cur.execute(
+                """
+                UPDATE sites SET sitemap_fetched_at = NOW()
+                WHERE id = (
+                    SELECT id FROM sites
+                    WHERE status = 'verified'
+                      AND (sitemap_fetched_at IS NULL
+                           OR sitemap_fetched_at < NOW() - INTERVAL '1 day')
+                    ORDER BY sitemap_fetched_at NULLS FIRST
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                )
+                RETURNING domain, sitemap_url;
+                """
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return (row[0], row[1]) if row else None
+
+
+def enqueue_site_urls(domain: str, urls: list[str]) -> int:
+    """Põe na fila as URLs do sitemap de um site verificado (prioridade alta)."""
+    added = 0
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM urls
+                WHERE domain = %s OR domain LIKE %s;
+                """,
+                (domain, "%." + domain),
+            )
+            existing = cur.fetchone()[0]
+            room = max(0, MAX_PAGES_PER_DOMAIN - existing)
+
+            for url in urls:
+                if added >= room:
+                    break
+                try:
+                    url = normalize_url(url)
+                except ValueError:
+                    continue
+                host = get_hostname(url)
+                if not is_covered(host, [domain]):
+                    continue
                 cur.execute(
                     """
-                    INSERT INTO links (
-                        source_url_id,
-                        target_url,
-                        anchor_text
-                    )
-                    VALUES (%s, %s, %s);
+                    INSERT INTO urls (url, normalized_url, status, domain, depth, priority)
+                    VALUES (%s, %s, 'pending', %s, 0, 10)
+                    ON CONFLICT (normalized_url) DO NOTHING
+                    RETURNING id;
                     """,
-                    (
-                        source_url_id,
-                        target_url,
-                        anchor_text,
-                    ),
+                    (url, url, host),
                 )
-
+                if cur.fetchone():
+                    added += 1
         conn.commit()
+    return added
+
+
+def schedule_revisits(limit: int = 200) -> int:
+    """Volta para a fila as páginas de sites verificados indexadas há mais de N dias."""
+    if REVISIT_DAYS <= 0:
+        return 0
+    with connect() as conn:
+        with conn.cursor() as cur:
+            if not sites_table_exists(cur):
+                return 0
+            cur.execute(
+                f"""
+                UPDATE urls SET status = 'pending', priority = LEAST(priority, 100)
+                WHERE id IN (
+                    SELECT u.id FROM urls u
+                    WHERE u.status = 'indexed'
+                      AND u.last_crawled_at < NOW() - make_interval(days => %s)
+                      AND {VERIFIED_SQL.format(col="u.domain")}
+                    ORDER BY u.last_crawled_at
+                    LIMIT %s
+                );
+                """,
+                (REVISIT_DAYS, limit),
+            )
+            count = cur.rowcount
+        conn.commit()
+    return count
 
 
 def save_page(

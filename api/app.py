@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
 import ai
+import sites
 from db import connect
 from privacy import PrivacyHeadersMiddleware, answer_limiter, search_limiter
 from query_parser import parse_query
@@ -62,6 +63,9 @@ class SearchParams(BaseModel):
     sort: Literal["relevance", "date"] = "relevance"
     per_domain: int = Field(2, ge=0, le=10, description="Máx. resultados por domínio (0 = livre)")
     safe: bool = Field(True, description="Filtra conteúdo adulto")
+    verified: bool | None = Field(
+        None, description="Só sites com dono verificado (padrão do servidor se omitido)"
+    )
 
 
 class AnswerParams(SearchParams):
@@ -70,6 +74,18 @@ class AnswerParams(SearchParams):
 
 class IndexRequest(BaseModel):
     url: HttpUrl
+
+
+class SiteRequest(BaseModel):
+    domain: str = Field(..., min_length=3, max_length=253)
+    sitemap_url: str | None = Field(None, max_length=500)
+
+
+class VerifyRequest(BaseModel):
+    domain: str = Field(..., min_length=3, max_length=253)
+
+
+SEARCH_VERIFIED_ONLY = os.getenv("SEARCH_VERIFIED_ONLY", "0") == "1"
 
 
 def _options(params: SearchParams, excerpt: str = "snippet") -> SearchOptions:
@@ -90,6 +106,7 @@ def _options(params: SearchParams, excerpt: str = "snippet") -> SearchOptions:
         time_range=params.time,
         per_domain=params.per_domain,
         safe=params.safe,
+        verified_only=SEARCH_VERIFIED_ONLY if params.verified is None else params.verified,
         excerpt=excerpt,
     )
 
@@ -112,6 +129,7 @@ def _applied_filters(options: SearchOptions) -> dict:
         "sort": options.sort,
         "per_domain": options.per_domain,
         "safe": options.safe,
+        "verified_only": options.verified_only,
     }
 
 
@@ -161,6 +179,8 @@ def capabilities():
             "before:",
         ],
         "params": list(SearchParams.model_fields.keys()),
+        "sites": features.get("sites", False),
+        "search_verified_only": SEARCH_VERIFIED_ONLY,
         "privacy": {
             "cookies": False,
             "query_logging": False,
@@ -232,38 +252,116 @@ def answer(params: AnswerParams, request: Request):
     return {**payload, "cached": False}
 
 
-@app.post("/index")
-def add_url(payload: IndexRequest, request: Request):
+def _require_sites() -> None:
+    if not features.get("sites"):
+        raise HTTPException(503, "Cadastro de sites indisponível no momento.")
+
+
+@app.post("/sites")
+def register_site(payload: SiteRequest, request: Request):
+    """Cadastra um site e devolve o código de verificação."""
     if not search_limiter.allow(request):
         raise HTTPException(429, "Muitas requisições.")
-
-    url = str(payload.url)
+    _require_sites()
+    try:
+        domain = sites.clean_domain(payload.domain)
+        sitemap = sites.clean_sitemap(payload.sitemap_url, domain)
+    except sites.SiteError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
     with connect() as conn:
+        row = sites.register(conn, domain, sitemap)
+
+    return sites.public_view(row, include_token=True)
+
+
+@app.post("/sites/verify")
+def verify_site(payload: VerifyRequest, request: Request):
+    """Visita o site e confere a meta tag ou o arquivo de verificação."""
+    if not answer_limiter.allow(request):
+        raise HTTPException(429, "Muitas tentativas. Aguarde um minuto.")
+    _require_sites()
+    try:
+        domain = sites.clean_domain(payload.domain)
+    except sites.SiteError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    with connect() as conn:
+        row = sites.get_site(conn, domain)
+    if row is None:
+        raise HTTPException(404, "Site não cadastrado. Cadastre primeiro.")
+
+    if row["status"] == "verified":
+        return {**sites.public_view(row, include_token=False), "method": None}
+
+    method = sites.check_ownership(domain, row["token"])
+    with connect() as conn:
+        sites.mark_checked(conn, domain, verified=method is not None)
+        row = sites.get_site(conn, domain)
+
+    if method is None:
+        detail = sites.public_view(row, include_token=True)
+        detail["message"] = (
+            "Não encontramos o código no site. Confira a meta tag na página inicial "
+            "ou o arquivo de verificação e tente de novo."
+        )
+        return detail
+
+    return {**sites.public_view(row, include_token=False), "method": method}
+
+
+@app.get("/sites/{domain}")
+def site_status(domain: str, request: Request):
+    """Status público de um site (usado também pelo selo)."""
+    if not search_limiter.allow(request):
+        raise HTTPException(429, "Muitas requisições.")
+    _require_sites()
+    try:
+        domain = sites.clean_domain(domain)
+    except sites.SiteError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    with connect() as conn:
+        row = sites.get_site(conn, domain)
+    if row is None:
+        raise HTTPException(404, "Site não cadastrado.")
+    return sites.public_view(row, include_token=True)
+
+
+@app.post("/index")
+def add_url(payload: IndexRequest, request: Request):
+    """Pede a indexação de uma página. Só aceita sites com dono verificado."""
+    if not search_limiter.allow(request):
+        raise HTTPException(429, "Muitas requisições.")
+    _require_sites()
+
+    url = str(payload.url)
+    host = (payload.url.host or "").lower()
+
+    with connect() as conn:
+        domain = sites.verified_site_for(conn, host)
+        if domain is None:
+            raise HTTPException(
+                403,
+                "Só sites verificados podem ser indexados. Cadastre o site em ainulon.com/sites.",
+            )
+
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO urls (
-                    url,
-                    normalized_url,
-                    status
-                )
-                VALUES (%s, %s, 'pending')
+                INSERT INTO urls (url, normalized_url, status, domain, depth, priority)
+                VALUES (%s, %s, 'pending', %s, 0, 20)
                 ON CONFLICT (normalized_url)
                 DO UPDATE SET
                     status = CASE
-                        WHEN urls.status = 'indexed'
-                        THEN urls.status
+                        WHEN urls.status IN ('indexed', 'crawling') THEN urls.status
                         ELSE 'pending'
-                    END
+                    END,
+                    priority = LEAST(urls.priority, 20)
                 RETURNING id, status;
                 """,
-                (
-                    url,
-                    url,
-                ),
+                (url, url, host),
             )
-
             row = cur.fetchone()
 
         conn.commit()
@@ -272,4 +370,5 @@ def add_url(payload: IndexRequest, request: Request):
         "url": url,
         "id": row["id"],
         "status": row["status"],
+        "site": domain,
     }

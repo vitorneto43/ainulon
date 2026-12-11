@@ -24,6 +24,7 @@ features = {
     "ranked_vector": False,
     "authority": False,
     "published_at": False,
+    "sites": False,
     # Configuração de texto: "ainulon" ignora acentos (busca "condominio"
     # acha "condomínio"); "simple" é o padrão do PostgreSQL.
     "ts_config": "simple",
@@ -59,8 +60,30 @@ RANKED_VECTOR_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS idx_pages_ranked_vector ON pages USING GIN (ranked_vector);"
 )
 
+SITES_SQL = """
+CREATE TABLE IF NOT EXISTS sites (
+    id BIGSERIAL PRIMARY KEY,
+    domain TEXT NOT NULL UNIQUE,
+    sitemap_url TEXT,
+    token TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    verified_at TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    sitemap_fetched_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+
 STEPS: list[tuple[str, list[str]]] = [
     ("ts_config", [TS_CONFIG_SQL]),
+    (
+        "sites",
+        [
+            SITES_SQL,
+            "CREATE INDEX IF NOT EXISTS idx_sites_status ON sites (status);",
+        ],
+    ),
     (
         "published_at",
         [
@@ -154,6 +177,7 @@ def detect_features() -> None:
             features["authority"] = _table_exists(cur, "url_authority") and _table_exists(
                 cur, "domain_authority"
             )
+            features["sites"] = _table_exists(cur, "sites")
 
 
 def ensure_schema() -> None:

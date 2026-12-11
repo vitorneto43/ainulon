@@ -53,6 +53,8 @@ class SearchOptions:
     time_range: str | None = None  # d | w | m | y
     per_domain: int = 2  # 0 = sem limite
     safe: bool = True
+    # Só resultados de sites com dono verificado.
+    verified_only: bool = False
     # Modo de trecho: "snippet" (página de resultados) ou "context" (IA).
     excerpt: str = "snippet"
     extra_warnings: list[str] = field(default_factory=list)
@@ -147,6 +149,15 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
         end = q.before + timedelta(days=1)
         params["before"] = datetime(end.year, end.month, end.day, tzinfo=timezone.utc)
         where.append(f"{date_expr} < %(before)s")
+
+    verified_expr = "FALSE"
+    if features.get("sites"):
+        verified_expr = (
+            "EXISTS (SELECT 1 FROM sites s WHERE s.status = 'verified' "
+            "AND (u.domain = s.domain OR u.domain LIKE '%%.' || s.domain))"
+        )
+        if options.verified_only:
+            where.append(verified_expr)
 
     if options.safe:
         params["safe_pattern"] = SAFE_SEARCH_PATTERN
@@ -263,6 +274,7 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
                 p.updated_at,
                 {published_select} AS published_at,
                 {date_expr} AS m_date,
+                {verified_expr} AS verified,
                 {text_score} AS text_score
             FROM pages p
             JOIN urls u ON u.id = p.url_id
@@ -280,6 +292,7 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
                     {authority_score}
                     + {freshness}
                     + {home_page}
+                    + CASE WHEN m.verified THEN 0.3 ELSE 0.0 END
                 ) AS score
             FROM matched m
             {authority_join}
@@ -308,6 +321,7 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
             r.language,
             r.updated_at,
             r.published_at,
+            r.verified,
             ROUND(r.score::numeric, 4)::float AS score,
             r.total,
             {excerpt_sql} AS snippet
@@ -351,6 +365,7 @@ def run_search(conn, options: SearchOptions) -> dict[str, Any]:
                 "language": row["language"],
                 "published_at": _iso(row["published_at"]),
                 "updated_at": _iso(row["updated_at"]),
+                "verified": bool(row["verified"]),
                 "score": row["score"],
             }
         )

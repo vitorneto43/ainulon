@@ -12,6 +12,7 @@ services:
       - ./infra/database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
       - ./infra/database/migrations/002_crawl_control.sql:/docker-entrypoint-initdb.d/002-crawl-control.sql:ro
       - ./infra/database/migrations/003_search_quality.sql:/docker-entrypoint-initdb.d/003-search-quality.sql:ro
+      - ./infra/database/migrations/004_sites.sql:/docker-entrypoint-initdb.d/004-sites.sql:ro
     networks:
       - ainulon-network
     healthcheck:
@@ -40,12 +41,19 @@ services:
       context: ./crawler
     container_name: ainulon-crawler
     restart: unless-stopped
+    # Teto de memória: se passar, só o crawler reinicia; o servidor e o Doom ficam de pé.
+    mem_limit: ${CRAWLER_MEM_LIMIT:-768m}
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # 1 = só sites com dono verificado (Ainulon para Sites)
+      CRAWL_VERIFIED_ONLY: ${CRAWL_VERIFIED_ONLY:-1}
+      CRAWL_MAX_PAGES_PER_SITE: ${CRAWL_MAX_PAGES_PER_SITE:-5000}
+      CRAWL_MAX_DEPTH: ${CRAWL_MAX_DEPTH:-6}
+      CRAWL_REVISIT_DAYS: ${CRAWL_REVISIT_DAYS:-7}
     networks:
       - ainulon-network
     depends_on:
@@ -72,6 +80,8 @@ services:
       AUTHORITY_REFRESH_MINUTES: ${AUTHORITY_REFRESH_MINUTES:-60}
       RATE_LIMIT_SEARCH_PER_MIN: ${RATE_LIMIT_SEARCH_PER_MIN:-120}
       RATE_LIMIT_ANSWER_PER_MIN: ${RATE_LIMIT_ANSWER_PER_MIN:-20}
+      # 1 = a busca mostra só sites verificados
+      SEARCH_VERIFIED_ONLY: ${SEARCH_VERIFIED_ONLY:-0}
     ports:
       - "127.0.0.1:8000:8000"
     networks:
