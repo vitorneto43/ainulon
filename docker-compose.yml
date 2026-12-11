@@ -51,7 +51,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       # 1 = só sites com dono verificado (Ainulon para Sites)
       CRAWL_VERIFIED_ONLY: ${CRAWL_VERIFIED_ONLY:-1}
-      CRAWL_MAX_PAGES_PER_SITE: ${CRAWL_MAX_PAGES_PER_SITE:-5000}
+      CRAWL_MAX_PAGES_PER_SITE: ${CRAWL_MAX_PAGES_PER_SITE:-20000}
+      # Pausa o crawler quando o banco passar deste tamanho (protege o disco do servidor)
+      CRAWL_MAX_DB_GB: ${CRAWL_MAX_DB_GB:-20}
       CRAWL_MAX_DEPTH: ${CRAWL_MAX_DEPTH:-6}
       CRAWL_REVISIT_DAYS: ${CRAWL_REVISIT_DAYS:-7}
     networks:

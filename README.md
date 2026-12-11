@@ -48,13 +48,13 @@ Só sites com dono verificado são rastreados e indexados.
 1. `POST /sites` com `{"domain": "seusite.com.br", "sitemap_url": "opcional"}` devolve um código.
 2. O dono coloca `<meta name="ainulon-site-verification" content="CÓDIGO">` na página inicial, ou o arquivo `https://seusite.com.br/ainulon-verification.txt` com o código.
 3. `POST /sites/verify` com `{"domain": "seusite.com.br"}` confere e libera o site.
-4. O crawler lê o sitemap (informado, do robots.txt ou `/sitemap.xml`), indexa até 5000 páginas por site e revisita a cada 7 dias.
+4. O crawler lê o sitemap (informado, do robots.txt ou `/sitemap.xml`), indexa até 20000 páginas por site e revisita a cada 7 dias.
 
 **Sites curados:** além dos verificados, o Ainulon rastreia uma lista própria de sites conhecidos (`api/curated_sites.txt`, um domínio por linha). A API sincroniza a lista ao iniciar; tirar uma linha tira o site do rastreio. Curados não ganham o selo ✓, que é só de quem verificou. Se o dono de um site curado verificar, ele passa a ser verificado.
 
 `GET /sites/{dominio}` mostra o status. `POST /index` só aceita URLs de sites verificados. Interface: ainulon.com/sites.
 
-Variáveis: `CRAWL_VERIFIED_ONLY=1` (crawler só em verificados), `SEARCH_VERIFIED_ONLY=0` (1 = a busca mostra só verificados e curados), `CURATED_SITES=1` (0 = ignora a lista de curados), `CRAWLER_MEM_LIMIT=768m`.
+Variáveis: `CRAWL_VERIFIED_ONLY=1` (crawler só em verificados), `SEARCH_VERIFIED_ONLY=0` (1 = a busca mostra só verificados e curados), `CURATED_SITES=1` (0 = ignora a lista de curados), `CRAWLER_MEM_LIMIT=768m`, `CRAWL_MAX_PAGES_PER_SITE=20000`, `CRAWL_MAX_DB_GB=20` (o crawler pausa quando o banco passa disso).
 
 ## Busca
 

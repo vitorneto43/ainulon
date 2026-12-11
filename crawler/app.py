@@ -6,7 +6,9 @@ import requests
 from langdetect import LangDetectException, detect
 
 from db import (
+    MAX_DB_GB,
     VERIFIED_ONLY,
+    database_size_gb,
     enqueue_links,
     enqueue_site_urls,
     next_site_for_sitemap,
@@ -312,6 +314,19 @@ def crawl(
         )
 
 
+def disk_full() -> bool:
+    """Pausa o crawler quando o banco passa do limite (CRAWL_MAX_DB_GB)."""
+    try:
+        size = database_size_gb()
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ Não foi possível medir o banco: {exc}")
+        return False
+    if size >= MAX_DB_GB:
+        print(f"⏸️ Banco com {size:.1f} GB (limite {MAX_DB_GB:.0f} GB): crawler pausado.")
+        return True
+    return False
+
+
 def maintenance() -> None:
     """Lê sitemaps de sites verificados e agenda revisitas."""
     try:
@@ -339,11 +354,18 @@ def main() -> None:
     print(f"🤖 Ainulon crawler iniciado ({mode}).")
 
     last_maintenance = 0.0
+    paused = False
 
     while True:
         if time.monotonic() - last_maintenance >= MAINTENANCE_SECONDS:
-            maintenance()
+            paused = disk_full()
+            if not paused:
+                maintenance()
             last_maintenance = time.monotonic()
+
+        if paused:
+            time.sleep(60)
+            continue
 
         item = get_next_pending_url()
 

@@ -7,6 +7,9 @@ pt.wikipedia.org
 brasilescola.uol.com.br
 mundoeducacao.uol.com.br
 todamateria.com.br
+infoescola.com
+suapesquisa.com
+educamaisbrasil.com.br
 
 # Notícias
 g1.globo.com
@@ -16,6 +19,13 @@ bbc.com
 poder360.com.br
 metropoles.com
 terra.com.br
+r7.com
+veja.abril.com.br
+gazetadopovo.com.br
+correiobraziliense.com.br
+em.com.br
+gauchazh.clicrbs.com.br
+cartacapital.com.br
 
 # Esportes e clubes
 ge.globo.com
@@ -28,6 +38,13 @@ flamengo.com.br
 saopaulofc.net
 santosfc.com.br
 vasco.com.br
+gremio.net
+internacional.com.br
+cruzeiro.com.br
+atletico.com.br
+botafogo.com.br
+fluminense.com.br
+sportrecife.com.br
 
 # Tecnologia
 tecmundo.com.br
@@ -35,15 +52,30 @@ olhardigital.com.br
 canaltech.com.br
 tecnoblog.net
 developer.mozilla.org
+alura.com.br
+devmedia.com.br
 
 # Economia e negócios
 infomoney.com.br
 exame.com
 sebrae.com.br
+b3.com.br
 
 # Governo e serviços públicos
 ibge.gov.br
 bcb.gov.br
+gov.br
+planalto.gov.br
+stf.jus.br
+tse.jus.br
 
 # Saúde
 drauziovarella.uol.com.br
+portal.fiocruz.br
+
+# Cultura, receitas e viagem
+omelete.com.br
+adorocinema.com
+tudogostoso.com.br
+panelinha.com.br
+viajenaviagem.com

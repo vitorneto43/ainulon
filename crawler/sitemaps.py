@@ -18,8 +18,8 @@ from robots import USER_AGENT
 
 TIMEOUT = 15
 MAX_SITEMAP_BYTES = 10_000_000
-MAX_CHILD_SITEMAPS = 20
-MAX_URLS = 5000
+MAX_CHILD_SITEMAPS = 50
+MAX_URLS = 20000
 
 LOC_RE = re.compile(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)\s*(?:\]\]>)?\s*</loc>", re.IGNORECASE)
 

@@ -11,7 +11,11 @@ import psycopg
 VERIFIED_ONLY = os.getenv("CRAWL_VERIFIED_ONLY", "1") == "1"
 
 MAX_DEPTH = int(os.getenv("CRAWL_MAX_DEPTH", "6" if VERIFIED_ONLY else "2"))
-MAX_PAGES_PER_DOMAIN = int(os.getenv("CRAWL_MAX_PAGES_PER_SITE", "5000" if VERIFIED_ONLY else "100"))
+MAX_PAGES_PER_DOMAIN = int(os.getenv("CRAWL_MAX_PAGES_PER_SITE", "20000" if VERIFIED_ONLY else "100"))
+# Texto guardado por página (o resto não melhora a busca e ocupa disco).
+MAX_CONTENT_CHARS = int(os.getenv("CRAWL_MAX_CONTENT_CHARS", "100000"))
+# Trava de disco: acima deste tamanho de banco o crawler pausa.
+MAX_DB_GB = float(os.getenv("CRAWL_MAX_DB_GB", "20"))
 MAX_PENDING_GLOBAL = int(os.getenv("CRAWL_MAX_PENDING", "20000"))
 MAX_NEW_DOMAINS_PER_PAGE = 5
 REVISIT_DAYS = int(os.getenv("CRAWL_REVISIT_DAYS", "7"))
@@ -189,14 +193,16 @@ def enqueue_links(
                 if not target_domain:
                     continue
 
-                # O link sempre é guardado: ele alimenta a autoridade.
-                cur.execute(
-                    """
-                    INSERT INTO links (source_url_id, target_url, anchor_text)
-                    VALUES (%s, %s, %s);
-                    """,
-                    (source_url_id, target_url, (anchor_text or "")[:500]),
-                )
+                # Links para outros domínios alimentam a autoridade; links
+                # internos não entram na conta, então não precisam ser guardados.
+                if target_domain != source_domain:
+                    cur.execute(
+                        """
+                        INSERT INTO links (source_url_id, target_url, anchor_text)
+                        VALUES (%s, %s, %s);
+                        """,
+                        (source_url_id, target_url, (anchor_text or "")[:500]),
+                    )
 
                 if next_depth > MAX_DEPTH or pending_count >= MAX_PENDING_GLOBAL:
                     continue
@@ -328,6 +334,13 @@ def enqueue_site_urls(domain: str, urls: list[str], priority: int = 10) -> int:
     return added
 
 
+def database_size_gb() -> float:
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_database_size(current_database());")
+            return cur.fetchone()[0] / 1024**3
+
+
 def schedule_revisits(limit: int = 200) -> int:
     """Volta para a fila as páginas de sites verificados indexadas há mais de N dias."""
     if REVISIT_DAYS <= 0:
@@ -368,6 +381,8 @@ def save_page(
     language: str,
     published_at=None,
 ) -> None:
+    content = (content or "")[:MAX_CONTENT_CHARS]
+
     content_hash = hashlib.sha256(
         content.encode("utf-8")
     ).hexdigest()
