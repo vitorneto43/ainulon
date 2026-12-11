@@ -1,0 +1,49 @@
+# Sites curados pelo Ainulon: entram no índice sem cadastro do dono.
+# Um domínio por linha (cobre os subdomínios). O crawler respeita o robots.txt de cada um.
+# Para tirar um site: apague a linha (ele deixa de ser rastreado na próxima vez que a API iniciar).
+
+# Referência e educação
+pt.wikipedia.org
+brasilescola.uol.com.br
+mundoeducacao.uol.com.br
+todamateria.com.br
+
+# Notícias
+g1.globo.com
+agenciabrasil.ebc.com.br
+cnnbrasil.com.br
+bbc.com
+poder360.com.br
+metropoles.com
+terra.com.br
+
+# Esportes e clubes
+ge.globo.com
+lance.com.br
+espn.com.br
+cbf.com.br
+corinthians.com.br
+palmeiras.com.br
+flamengo.com.br
+saopaulofc.net
+santosfc.com.br
+vasco.com.br
+
+# Tecnologia
+tecmundo.com.br
+olhardigital.com.br
+canaltech.com.br
+tecnoblog.net
+developer.mozilla.org
+
+# Economia e negócios
+infomoney.com.br
+exame.com
+sebrae.com.br
+
+# Governo e serviços públicos
+ibge.gov.br
+bcb.gov.br
+
+# Saúde
+drauziovarella.uol.com.br

@@ -6,7 +6,8 @@ from url_utils import normalize_url
 import psycopg
 
 
-# Só sites com dono verificado (tabela "sites", criada pela API) são rastreados.
+# Só sites da tabela "sites" (criada pela API) são rastreados:
+# 'verified' = dono comprovou; 'curated' = escolhido pelo Ainulon.
 VERIFIED_ONLY = os.getenv("CRAWL_VERIFIED_ONLY", "1") == "1"
 
 MAX_DEPTH = int(os.getenv("CRAWL_MAX_DEPTH", "6" if VERIFIED_ONLY else "2"))
@@ -19,7 +20,7 @@ REVISIT_DAYS = int(os.getenv("CRAWL_REVISIT_DAYS", "7"))
 VERIFIED_SQL = """
     EXISTS (
         SELECT 1 FROM sites s
-        WHERE s.status = 'verified'
+        WHERE s.status IN ('verified', 'curated')
           AND ({col} = s.domain OR {col} LIKE '%%.' || s.domain)
     )
 """
@@ -73,7 +74,7 @@ def sites_table_exists(cur) -> bool:
 def verified_domains(cur) -> list[str]:
     if not sites_table_exists(cur):
         return []
-    cur.execute("SELECT domain FROM sites WHERE status = 'verified';")
+    cur.execute("SELECT domain FROM sites WHERE status IN ('verified', 'curated');")
     return [row[0] for row in cur.fetchall()]
 
 
@@ -260,7 +261,7 @@ def enqueue_links(
         conn.commit()
 
 
-def next_site_for_sitemap() -> tuple[str, str | None] | None:
+def next_site_for_sitemap() -> tuple[str, str | None, str] | None:
     """Um site verificado cujo sitemap ainda não foi lido (ou foi há mais de 1 dia)."""
     with connect() as conn:
         with conn.cursor() as cur:
@@ -271,23 +272,24 @@ def next_site_for_sitemap() -> tuple[str, str | None] | None:
                 UPDATE sites SET sitemap_fetched_at = NOW()
                 WHERE id = (
                     SELECT id FROM sites
-                    WHERE status = 'verified'
+                    WHERE status IN ('verified', 'curated')
                       AND (sitemap_fetched_at IS NULL
                            OR sitemap_fetched_at < NOW() - INTERVAL '1 day')
-                    ORDER BY sitemap_fetched_at NULLS FIRST
+                    ORDER BY sitemap_fetched_at NULLS FIRST,
+                             (status = 'verified') DESC
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                 )
-                RETURNING domain, sitemap_url;
+                RETURNING domain, sitemap_url, status;
                 """
             )
             row = cur.fetchone()
         conn.commit()
-    return (row[0], row[1]) if row else None
+    return (row[0], row[1], row[2]) if row else None
 
 
-def enqueue_site_urls(domain: str, urls: list[str]) -> int:
-    """Põe na fila as URLs do sitemap de um site verificado (prioridade alta)."""
+def enqueue_site_urls(domain: str, urls: list[str], priority: int = 10) -> int:
+    """Põe na fila as URLs do sitemap de um site verificado ou curado."""
     added = 0
     with connect() as conn:
         with conn.cursor() as cur:
@@ -314,11 +316,11 @@ def enqueue_site_urls(domain: str, urls: list[str]) -> int:
                 cur.execute(
                     """
                     INSERT INTO urls (url, normalized_url, status, domain, depth, priority)
-                    VALUES (%s, %s, 'pending', %s, 0, 10)
+                    VALUES (%s, %s, 'pending', %s, 0, %s)
                     ON CONFLICT (normalized_url) DO NOTHING
                     RETURNING id;
                     """,
-                    (url, url, host),
+                    (url, url, host, priority),
                 )
                 if cur.fetchone():
                     added += 1

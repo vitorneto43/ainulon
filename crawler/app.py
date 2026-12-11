@@ -317,10 +317,15 @@ def maintenance() -> None:
     try:
         site = next_site_for_sitemap()
         if site is not None:
-            domain, sitemap_url = site
+            domain, sitemap_url, status = site
             urls = collect_urls(domain, sitemap_url)
-            added = enqueue_site_urls(domain, urls)
-            print(f"🗺️ Sitemap de {domain}: {len(urls)} URLs, {added} novas na fila.")
+            # Verificados passam na frente dos curados.
+            priority = 10 if status == "verified" else 30
+            added = enqueue_site_urls(domain, urls, priority)
+            if not added:
+                # Sem sitemap: começa pela página inicial e segue os links.
+                added = enqueue_site_urls(domain, [f"https://{domain}/"], priority)
+            print(f"🗺️ Sitemap de {domain} ({status}): {len(urls)} URLs, {added} novas na fila.")
 
         revisits = schedule_revisits()
         if revisits:

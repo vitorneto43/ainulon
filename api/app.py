@@ -12,7 +12,13 @@ import sites
 from db import connect
 from privacy import PrivacyHeadersMiddleware, answer_limiter, search_limiter
 from query_parser import parse_query
-from schema import ensure_schema, features, start_authority_refresher
+from schema import (
+    ensure_schema,
+    features,
+    load_curated_domains,
+    start_authority_refresher,
+    sync_curated_sites,
+)
 from search_engine import MAX_PAGE, SearchOptions, merge_filters, run_search, suggest
 
 
@@ -22,6 +28,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     ensure_schema()
+    sync_curated_sites()
     start_authority_refresher(float(os.getenv("AUTHORITY_REFRESH_MINUTES", "60")))
     yield
 
@@ -180,6 +187,7 @@ def capabilities():
         ],
         "params": list(SearchParams.model_fields.keys()),
         "sites": features.get("sites", False),
+        "curated_sites": len(load_curated_domains()),
         "search_verified_only": SEARCH_VERIFIED_ONLY,
         "privacy": {
             "cookies": False,

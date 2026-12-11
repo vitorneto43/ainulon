@@ -151,13 +151,14 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
         where.append(f"{date_expr} < %(before)s")
 
     verified_expr = "FALSE"
+    curated_expr = "FALSE"
     if features.get("sites"):
-        verified_expr = (
-            "EXISTS (SELECT 1 FROM sites s WHERE s.status = 'verified' "
-            "AND (u.domain = s.domain OR u.domain LIKE '%%.' || s.domain))"
-        )
+        site_match = "AND (u.domain = s.domain OR u.domain LIKE '%%.' || s.domain))"
+        verified_expr = f"EXISTS (SELECT 1 FROM sites s WHERE s.status = 'verified' {site_match}"
+        curated_expr = f"EXISTS (SELECT 1 FROM sites s WHERE s.status = 'curated' {site_match}"
         if options.verified_only:
-            where.append(verified_expr)
+            # Índice exclusivo: sites verificados pelo dono + curados pelo Ainulon.
+            where.append(f"({verified_expr} OR {curated_expr})")
 
     if options.safe:
         params["safe_pattern"] = SAFE_SEARCH_PATTERN
@@ -275,6 +276,7 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
                 {published_select} AS published_at,
                 {date_expr} AS m_date,
                 {verified_expr} AS verified,
+                {curated_expr} AS curated,
                 {text_score} AS text_score
             FROM pages p
             JOIN urls u ON u.id = p.url_id
@@ -292,7 +294,7 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
                     {authority_score}
                     + {freshness}
                     + {home_page}
-                    + CASE WHEN m.verified THEN 0.3 ELSE 0.0 END
+                    + CASE WHEN m.verified THEN 0.3 WHEN m.curated THEN 0.15 ELSE 0.0 END
                 ) AS score
             FROM matched m
             {authority_join}

@@ -11,8 +11,11 @@ Se alguma etapa falhar, a API continua funcionando com o que existir:
 from __future__ import annotations
 
 import logging
+import os
+import secrets
 import threading
 import time
+from pathlib import Path
 
 from db import connect
 
@@ -258,6 +261,59 @@ REFRESH_AUTHORITY_SQL = [
         updated_at = NOW();
     """,
 ]
+
+
+CURATED_FILE = Path(__file__).with_name("curated_sites.txt")
+
+
+def load_curated_domains() -> list[str]:
+    if not CURATED_FILE.exists():
+        return []
+    domains = []
+    for line in CURATED_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip().lower()
+        if line and line not in domains:
+            domains.append(line)
+    return domains
+
+
+def sync_curated_sites() -> None:
+    """Cadastra os sites curados da lista e tira os que saíram dela.
+
+    Sites verificados pelo dono nunca são alterados aqui."""
+
+    if not features.get("sites") or os.getenv("CURATED_SITES", "1") != "1":
+        return
+
+    domains = load_curated_domains()
+    try:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                for domain in domains:
+                    cur.execute(
+                        """
+                        INSERT INTO sites (domain, token, status)
+                        VALUES (%s, %s, 'curated')
+                        ON CONFLICT (domain) DO UPDATE SET
+                            status = CASE
+                                WHEN sites.status = 'verified' THEN sites.status
+                                ELSE 'curated'
+                            END,
+                            updated_at = NOW();
+                        """,
+                        (domain, secrets.token_hex(16)),
+                    )
+                cur.execute(
+                    """
+                    UPDATE sites SET status = 'pending', updated_at = NOW()
+                    WHERE status = 'curated' AND NOT (domain = ANY(%s));
+                    """,
+                    (domains,),
+                )
+            conn.commit()
+        log.info("Sites curados sincronizados: %d", len(domains))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Não foi possível sincronizar sites curados: %s", exc)
 
 
 def refresh_authority() -> None:
