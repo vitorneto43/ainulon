@@ -145,8 +145,13 @@ def _search(params: SearchParams, request: Request) -> dict:
         raise HTTPException(429, "Muitas buscas em pouco tempo. Tente de novo em um minuto.")
 
     options = _options(params)
-    with connect() as conn:
-        data = run_search(conn, options)
+    try:
+        with connect() as conn:
+            data = run_search(conn, options)
+    except Exception:
+        # A JSON answer with the CORS headers (an unhandled error would reach the browser as "Failed to fetch").
+        logging.getLogger("ainulon").exception("busca falhou")
+        raise HTTPException(503, "A busca demorou demais. Tente de novo ou use mais palavras.")
 
     return {
         "query": params.q.strip(),

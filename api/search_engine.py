@@ -14,6 +14,8 @@ A busca acontece em três etapas dentro de uma única consulta SQL:
 from __future__ import annotations
 
 import re
+
+import psycopg
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -70,7 +72,7 @@ def _date_expr() -> str:
     return "p.updated_at"
 
 
-def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
+def build_search_sql(options: SearchOptions, prefilter: int | None = None) -> tuple[str, dict[str, Any]]:
     q = options.query
     params: dict[str, Any] = {}
     where: list[str] = []
@@ -262,6 +264,21 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
 
     published_select = "p.published_at" if features["published_at"] else "NULL::timestamptz"
 
+    # Very common words match hundreds of thousands of pages: ranking all of them takes too long.
+    # With a prefilter, only the first N pages found by the index are ranked (much faster).
+    if prefilter:
+        params["prefilter"] = int(prefilter)
+        source_sql = f"""(
+                SELECT p.id FROM pages p JOIN urls u ON u.id = p.url_id
+                WHERE {where_sql} LIMIT %(prefilter)s
+            ) hits
+            JOIN pages p ON p.id = hits.id
+            JOIN urls u ON u.id = p.url_id"""
+    else:
+        source_sql = f"""pages p
+            JOIN urls u ON u.id = p.url_id
+            WHERE {where_sql}"""
+
     sql = f"""
         WITH matched AS (
             SELECT
@@ -275,14 +292,17 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
                 p.updated_at,
                 {published_select} AS published_at,
                 {date_expr} AS m_date,
-                {verified_expr} AS verified,
-                {curated_expr} AS curated,
                 {text_score} AS text_score
-            FROM pages p
-            JOIN urls u ON u.id = p.url_id
-            WHERE {where_sql}
+            FROM {source_sql}
             ORDER BY {pool_order}
             LIMIT %(pool)s
+        ),
+        flagged AS (
+            SELECT
+                m.*,
+                {verified_expr.replace("u.domain", "m.domain")} AS verified,
+                {curated_expr.replace("u.domain", "m.domain")} AS curated
+            FROM matched m
         ),
         scored AS (
             SELECT
@@ -296,7 +316,7 @@ def build_search_sql(options: SearchOptions) -> tuple[str, dict[str, Any]]:
                     + {home_page}
                     + CASE WHEN m.verified THEN 0.3 WHEN m.curated THEN 0.15 ELSE 0.0 END
                 ) AS score
-            FROM matched m
+            FROM flagged m
             {authority_join}
         ),
         diversified AS (
@@ -347,12 +367,24 @@ def run_search(conn, options: SearchOptions) -> dict[str, Any]:
             "warnings": warnings or ["Digite um termo de busca."],
         }
 
-    sql, params = build_search_sql(options)
-
-    with conn.cursor() as cur:
-        cur.execute("SET LOCAL statement_timeout = '8s'")
-        cur.execute(sql, params)
-        rows = cur.fetchall()
+    # First the full ranking; if the word is so common that it takes too long,
+    # rank a sample of the matching pages instead (smaller each time), so the person always gets results.
+    rows = None
+    attempts = [(None, "4s"), (20000, "4s"), (3000, "3s")]
+    for i, (prefilter, timeout) in enumerate(attempts):
+        sql, params = build_search_sql(options, prefilter)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"SET LOCAL statement_timeout = '{timeout}'")
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+            break
+        except psycopg.errors.QueryCanceled:
+            conn.rollback()
+            if i == len(attempts) - 1:
+                raise
+    if prefilter:
+        warnings.append("Muitos resultados: mostrando os mais relevantes de uma amostra.")
 
     total = int(rows[0]["total"]) if rows else 0
     results = []
