@@ -19,6 +19,10 @@ const PROMISES = [
     text: "O Ainulon não cria cookies, não monta histórico e não cruza suas buscas para personalizar anúncios ou resultados.",
   },
   {
+    title: "Anúncios sem rastreamento",
+    text: "Anúncios patrocinados aparecem só pelas palavras da busca, nunca pelo seu perfil. Contamos apenas quantas vezes cada anúncio foi exibido e clicado, sem saber quem viu ou clicou. O login existe só para anunciantes e fica guardado no próprio navegador, sem cookies.",
+  },
+  {
     title: "Sua busca não vaza para os sites",
     text: "Ao abrir um resultado, o site de destino não recebe a sua pesquisa: os links saem sem referer.",
   },

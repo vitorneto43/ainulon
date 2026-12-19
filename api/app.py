@@ -3,10 +3,12 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
+import ads
 import ai
 import sites
 from db import connect
@@ -51,8 +53,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
@@ -153,8 +155,18 @@ def _search(params: SearchParams, request: Request) -> dict:
         logging.getLogger("ainulon").exception("busca falhou")
         raise HTTPException(503, "A busca demorou demais. Tente de novo ou use mais palavras.")
 
+    # Anúncios patrocinados para as palavras da busca (só na primeira página). Uma falha aqui nunca derruba a busca.
+    sponsored: list = []
+    if params.page == 1:
+        try:
+            with connect() as conn:
+                sponsored = ads.sponsored_for(conn, params.q)
+        except Exception:
+            logging.getLogger("ainulon").exception("anúncios falharam")
+
     return {
         "query": params.q.strip(),
+        "sponsored": sponsored,
         "count": len(data["results"]),
         "page": params.page,
         "limit": params.limit,
@@ -385,3 +397,107 @@ def add_url(payload: IndexRequest, request: Request):
         "status": row["status"],
         "site": domain,
     }
+
+
+# ---------------------------------------------------------------- Anúncios (venda de espaço)
+
+class SignupRequest(BaseModel):
+    email: str = Field(..., max_length=200)
+    password: str = Field(..., min_length=1, max_length=200)
+    name: str = Field("", max_length=120)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., max_length=200)
+    password: str = Field(..., min_length=1, max_length=200)
+
+
+class AdRequest(BaseModel):
+    title: str = Field(..., max_length=200)
+    url: str = Field(..., max_length=600)
+    description: str = Field("", max_length=400)
+    keywords: list[str] | str = Field(default_factory=list)
+    active: bool = True
+
+
+class CheckoutRequest(BaseModel):
+    quantity: int = Field(1, ge=1, le=50)
+
+
+def _ads_call(fn, *args):
+    try:
+        with connect() as conn:
+            return fn(conn, *args)
+    except ads.AdsError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+def _me(authorization: str | None) -> int:
+    try:
+        return ads.read_token(authorization)
+    except ads.AdsError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+@app.post("/auth/signup")
+def auth_signup(payload: SignupRequest, request: Request):
+    if not answer_limiter.allow(request):
+        raise HTTPException(429, "Muitas tentativas. Aguarde um minuto.")
+    return _ads_call(ads.signup, payload.email, payload.password, payload.name)
+
+
+@app.post("/auth/login")
+def auth_login(payload: LoginRequest, request: Request):
+    if not answer_limiter.allow(request):
+        raise HTTPException(429, "Muitas tentativas. Aguarde um minuto.")
+    return _ads_call(ads.login, payload.email, payload.password)
+
+
+@app.get("/me")
+def me(authorization: Annotated[str | None, Header()] = None):
+    return _ads_call(ads.account, _me(authorization))
+
+
+@app.post("/ads")
+def create_ad(payload: AdRequest, authorization: Annotated[str | None, Header()] = None):
+    return _ads_call(ads.save_ad, _me(authorization), payload.model_dump())
+
+
+@app.put("/ads/{ad_id}")
+def update_ad(ad_id: int, payload: AdRequest, authorization: Annotated[str | None, Header()] = None):
+    return _ads_call(ads.save_ad, _me(authorization), payload.model_dump(), ad_id)
+
+
+@app.delete("/ads/{ad_id}")
+def remove_ad(ad_id: int, authorization: Annotated[str | None, Header()] = None):
+    return _ads_call(ads.delete_ad, _me(authorization), ad_id)
+
+
+@app.get("/go/{ad_id}")
+def ad_click(ad_id: int):
+    """Clique num anúncio: conta o clique (sem guardar quem clicou) e leva ao site."""
+    url = _ads_call(ads.click, ad_id)
+    if not url:
+        raise HTTPException(404, "Anúncio não encontrado.")
+    return RedirectResponse(url, status_code=302, headers={"Referrer-Policy": "no-referrer"})
+
+
+@app.post("/billing/checkout")
+def billing_checkout(payload: CheckoutRequest, authorization: Annotated[str | None, Header()] = None):
+    return {"url": _ads_call(ads.checkout, _me(authorization), payload.quantity)}
+
+
+@app.post("/billing/portal")
+def billing_portal(authorization: Annotated[str | None, Header()] = None):
+    return {"url": _ads_call(ads.portal, _me(authorization))}
+
+
+@app.post("/billing/webhook")
+async def billing_webhook(request: Request, stripe_signature: Annotated[str | None, Header()] = None):
+    payload = await request.body()
+    try:
+        event = ads.verify_webhook(payload, stripe_signature, os.getenv("STRIPE_WEBHOOK_SECRET", ""))
+    except ads.AdsError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    _ads_call(ads.handle_event, event)
+    return {"received": True}

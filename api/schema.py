@@ -10,6 +10,7 @@ Se alguma etapa falhar, a API continua funcionando com o que existir:
 
 from __future__ import annotations
 
+from ads import ADS_SQL
 import logging
 import os
 import secrets
@@ -94,6 +95,7 @@ STEPS: list[tuple[str, list[str]]] = [
             "CREATE INDEX IF NOT EXISTS idx_pages_published_at ON pages (published_at);",
         ],
     ),
+    ("ads", ADS_SQL),
     # "ranked_vector" é montado em ensure_schema conforme a configuração.
     (
         "authority",

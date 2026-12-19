@@ -29,8 +29,16 @@ type SearchResult = {
   verified?: boolean;
 };
 
+type Sponsored = {
+  id: number;
+  title: string;
+  description: string;
+  domain: string;
+};
+
 type SearchResponse = {
   query: string;
+  sponsored?: Sponsored[];
   count: number;
   results: SearchResult[];
   total?: number;
@@ -285,6 +293,7 @@ export default function Home() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [page, setPage] = useState(1);
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [sponsored, setSponsored] = useState<Sponsored[]>([]);
   const [total, setTotal] = useState(0);
   const [totalCapped, setTotalCapped] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -386,6 +395,7 @@ export default function Home() {
         );
 
         setResults(data.results || []);
+        setSponsored(data.sponsored || []);
         setTotal(data.total ?? data.count ?? 0);
         setTotalCapped(Boolean(data.total_is_capped));
         setHasMore(
@@ -396,6 +406,7 @@ export default function Home() {
       } catch (caught) {
         if ((caught as Error).name === "AbortError") return;
         setResults([]);
+        setSponsored([]);
         setTotal(0);
         setHasMore(false);
         setError((caught as Error).message || "Erro ao pesquisar");
@@ -525,7 +536,13 @@ export default function Home() {
     "rounded-full border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-700 hover:border-zinc-400 focus:border-blue-500 focus:outline-none";
 
   return (
-    <main className="min-h-screen bg-white text-zinc-900">
+    <main className="relative min-h-screen bg-white text-zinc-900">
+      <a
+        href="/anunciar"
+        className="absolute right-4 top-4 z-20 rounded-full border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
+      >
+        Entrar · Anunciar
+      </a>
       <div
         className={`mx-auto flex max-w-3xl flex-col px-5 ${
           searched ? "pt-8" : "min-h-screen justify-center"
@@ -754,6 +771,31 @@ export default function Home() {
               </p>
             )}
 
+            {!loading && sponsored.length > 0 && (
+              <div className="mb-8 space-y-5 rounded-2xl border border-amber-100 bg-amber-50/50 p-5">
+                {sponsored.map((ad) => (
+                  <article key={ad.id}>
+                    <p className="mb-1 flex items-center gap-2 text-sm text-zinc-500">
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-900">
+                        Patrocinado
+                      </span>
+                      <span className="truncate">{ad.domain}</span>
+                    </p>
+                    <a
+                      href={`${API_URL}/go/${ad.id}`}
+                      target="_blank"
+                      rel="noreferrer noopener sponsored"
+                      referrerPolicy="no-referrer"
+                      className="text-xl font-medium text-blue-700 hover:underline"
+                    >
+                      {ad.title}
+                    </a>
+                    {ad.description && <p className="mt-1 leading-6 text-zinc-700">{ad.description}</p>}
+                  </article>
+                ))}
+              </div>
+            )}
+
             {loading ? (
               <p className="text-zinc-500">Pesquisando...</p>
             ) : error ? (
@@ -879,6 +921,10 @@ export default function Home() {
             ·{" "}
             <a href="/sites" className="text-blue-700 hover:underline">
               Cadastre seu site
+            </a>{" "}
+            ·{" "}
+            <a href="/anunciar" className="font-medium text-blue-700 hover:underline">
+              Anuncie no Ainulon
             </a>
           </p>
         </footer>

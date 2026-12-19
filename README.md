@@ -56,6 +56,23 @@ Só sites com dono verificado são rastreados e indexados.
 
 Variáveis: `CRAWL_VERIFIED_ONLY=1` (crawler só em verificados), `SEARCH_VERIFIED_ONLY=0` (1 = a busca mostra só verificados e curados), `CURATED_SITES=1` (0 = ignora a lista de curados), `CRAWLER_MEM_LIMIT=768m`, `CRAWL_MAX_PAGES_PER_SITE=20000`, `CRAWL_MAX_DB_GB=20` (o crawler pausa quando o banco passa disso).
 
+## Ainulon Anúncios (venda de espaço)
+
+Anunciantes criam conta e anúncios em **ainulon.com/anunciar**. Cada anúncio tem título, endereço, texto e até 10 palavras-chave; quando a busca contém uma delas, até 2 anúncios aparecem no topo com o selo "Patrocinado". Cobrança mensal fixa no Stripe (`ADS_PRICE_CENTS`, padrão R$ 49,00 por anúncio; a quantidade da assinatura é o número de anúncios no ar).
+
+No `.env` do servidor:
+
+```
+AUTH_SECRET=uma-frase-longa-e-secreta-com-mais-de-16-caracteres
+STRIPE_SECRET_KEY=sk_live_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+ADS_PRICE_CENTS=4900
+```
+
+Webhook no Stripe: `https://api.ainulon.com/billing/webhook`, eventos `checkout.session.completed`, `customer.subscription.updated` e `customer.subscription.deleted`.
+
+Endpoints: `POST /auth/signup`, `POST /auth/login`, `GET /me`, `POST /ads`, `PUT /ads/{id}`, `DELETE /ads/{id}`, `GET /go/{id}` (conta o clique e redireciona), `POST /billing/checkout`, `POST /billing/portal`, `POST /billing/webhook`.
+
 ## Busca
 
 `GET /search` ou `POST /search` (JSON, recomendado: a consulta não aparece em URLs).

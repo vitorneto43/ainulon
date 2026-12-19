@@ -84,6 +84,13 @@ services:
       RATE_LIMIT_ANSWER_PER_MIN: ${RATE_LIMIT_ANSWER_PER_MIN:-20}
       # 1 = a busca mostra só sites verificados
       SEARCH_VERIFIED_ONLY: ${SEARCH_VERIFIED_ONLY:-0}
+      # Anúncios (venda de espaço): login dos anunciantes e assinatura no Stripe
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      ADS_PRICE_CENTS: ${ADS_PRICE_CENTS:-4900}
+      ADS_PRICE_CURRENCY: ${ADS_PRICE_CURRENCY:-brl}
+      SITE_URL: ${SITE_URL:-https://ainulon.com}
     ports:
       - "127.0.0.1:8000:8000"
     networks:
